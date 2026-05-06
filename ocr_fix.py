@@ -4,21 +4,23 @@
 import os
 import subprocess
 import sys
+import json
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 GOOGLE_API_KEY = os.environ["GOOGLE_API_KEY"]
 MODEL = "gemini-3.1-flash-lite-preview"
-API_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={GOOGLE_API_KEY}"
+API_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:streamGenerateContent?alt=sse&key={GOOGLE_API_KEY}"
 
-SYSTEM_PROMPT = """あなたはOCRテキストの校正者です。
+SYSTEM_PROMPT = """あなたはOCRテキストの校正専門家です。
 以下のルールを厳守してください：
-- 誤字・脱字を修正する
-- 不自然なスペース（半角・全角）を修正する
-- 段落構成・文章構造は一切変えない
-- 内容の追加・削除・言い換えはしない
-- 修正したテキストだけを出力する（説明・コメント不要）"""
+- 不自然なスペース（半角・全角）を削除・修正する
+- OCRの誤認識による文字化け・誤字を、前後の文脈から正しい文字に修正する（例：「ロ」→「口」、「ー」→「一」など形の似た文字の誤認識）
+- 明らかに欠落している文字を文脈から補完する
+- 段落・改行・文章構造は一切変えない
+- 内容の追加・要約・言い換えはしない
+- 修正したテキストだけを出力する（説明・コメント一切不要）"""
 
 def get_clipboard():
     result = subprocess.run(["pbpaste"], capture_output=True, text=True)
@@ -33,9 +35,23 @@ def fix_ocr_text(text):
         "contents": [{"parts": [{"text": text}]}],
         "generationConfig": {"temperature": 0.1}
     }
-    resp = requests.post(API_URL, json=payload, timeout=60)
-    resp.raise_for_status()
-    return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+    result = ""
+    with requests.post(API_URL, json=payload, stream=True, timeout=300) as resp:
+        resp.raise_for_status()
+        for line in resp.iter_lines():
+            if not line:
+                continue
+            line = line.decode("utf-8")
+            if line.startswith("data: "):
+                data = json.loads(line[6:])
+                try:
+                    chunk = data["candidates"][0]["content"]["parts"][0]["text"]
+                    result += chunk
+                    print(".", end="", flush=True)
+                except (KeyError, IndexError):
+                    pass
+    print()
+    return result
 
 def main():
     text = get_clipboard()
