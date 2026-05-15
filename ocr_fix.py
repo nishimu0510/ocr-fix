@@ -13,6 +13,8 @@ GOOGLE_API_KEY = os.environ["GOOGLE_API_KEY"]
 MODEL = "gemini-3.1-flash-lite"
 API_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:streamGenerateContent?alt=sse&key={GOOGLE_API_KEY}"
 
+CHUNK_SIZE = 15000  # 1回のAPIコールあたりの文字数上限
+
 SYSTEM_PROMPT = """あなたはOCRテキストの校正専門家です。
 以下のルールを厳守してください：
 - 文章中の不自然なスペース（半角・全角）はすべて削除する。英単語間など意味のあるスペースも含め、文章内のスペースは残さない
@@ -29,6 +31,21 @@ def get_clipboard():
 
 def set_clipboard(text):
     subprocess.run(["pbcopy"], input=text, text=True)
+
+def split_into_chunks(text, size):
+    """改行を区切りとしてsize文字以内のチャンクに分割する"""
+    chunks = []
+    lines = text.splitlines(keepends=True)
+    current = ""
+    for line in lines:
+        if len(current) + len(line) > size and current:
+            chunks.append(current)
+            current = line
+        else:
+            current += line
+    if current:
+        chunks.append(current)
+    return chunks
 
 def fix_ocr_text(text):
     payload = {
@@ -60,8 +77,16 @@ def main():
         print("クリップボードが空です")
         sys.exit(1)
 
-    print(f"処理中... ({len(text)}文字)")
-    fixed = fix_ocr_text(text)
+    chunks = split_into_chunks(text, CHUNK_SIZE)
+    total = len(chunks)
+    print(f"処理中... ({len(text)}文字 / {total}チャンク)")
+
+    results = []
+    for i, chunk in enumerate(chunks, 1):
+        print(f"[{i}/{total}] ", end="", flush=True)
+        results.append(fix_ocr_text(chunk))
+
+    fixed = "".join(results)
     set_clipboard(fixed)
     print(f"完了。クリップボードに{len(fixed)}文字をコピーしました。")
 
